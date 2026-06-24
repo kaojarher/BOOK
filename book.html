@@ -10,7 +10,7 @@
     <style>
         .loader {
             border-top-color: #3b82f6;
-            -animation: spin 1s linear infinite;
+            animation: spin 1s linear infinite;
         }
         @keyframes spin {
             0% { transform: rotate(0deg); }
@@ -29,7 +29,7 @@
             <h1 class="text-4xl font-extrabold text-slate-900 mb-3 tracking-tight">
                 💡 AI 線上課程 & 簡報產生器
             </h1>
-            <p class="text-lg text-slate-600">輸入一個主題，自動規劃課程並直接下載為 **PPTX 簡報檔**</p>
+            <p class="text-lg text-slate-600">輸入一個主題，自動規劃課程並直接下載為 PPTX 簡報檔</p>
         </div>
 
         <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 mb-8">
@@ -53,6 +53,11 @@
         <div id="loadingState" class="hidden flex-col items-center justify-center py-12">
             <div class="loader ease-linear rounded-full border-4 border-t-4 border-slate-200 h-12 w-12 mb-4"></div>
             <p class="text-slate-500 font-medium animate-pulse">AI 正在架構課程並繪製投影片中，請稍候...</p>
+        </div>
+
+        <!-- 錯誤提示區塊 -->
+        <div id="errorState" class="hidden bg-red-50 border border-red-200 rounded-2xl p-6 mb-8">
+            <p class="text-red-700 font-medium">⚠️ <span id="errorMessage"></span></p>
         </div>
 
         <div id="resultContainer" class="hidden bg-white rounded-2xl shadow-md border border-slate-200 p-8 transition-all">
@@ -85,8 +90,36 @@
     </footer>
 
     <script>
-        // 全局變數，用來儲存 AI 輸出的結構化資料
         let currentCourseData = null;
+
+        // 從 Puter AI 回傳物件中提取純文字
+        function extractText(response) {
+            // 新版回傳格式：response.message.content 是陣列或字串
+            if (response && response.message) {
+                const content = response.message.content;
+                if (typeof content === 'string') return content;
+                if (Array.isArray(content)) {
+                    return content
+                        .filter(block => block.type === 'text')
+                        .map(block => block.text)
+                        .join('');
+                }
+            }
+            // 舊版或直接回傳字串的情況
+            if (typeof response === 'string') return response;
+            // 最後備援：轉成字串
+            return String(response);
+        }
+
+        function showError(msg) {
+            const el = document.getElementById('errorState');
+            document.getElementById('errorMessage').textContent = msg;
+            el.classList.remove('hidden');
+        }
+
+        function hideError() {
+            document.getElementById('errorState').classList.add('hidden');
+        }
 
         async function generateCourse() {
             const topicInput = document.getElementById('topicInput');
@@ -106,9 +139,10 @@
             generateBtn.disabled = true;
             generateBtn.classList.add('opacity-50', 'cursor-not-allowed');
             loadingState.classList.remove('hidden');
+            loadingState.style.display = 'flex';
             resultContainer.classList.add('hidden');
+            hideError();
 
-            // 強制 AI 回傳嚴格 JSON 格式，以便程式能一鍵轉成簡報投影片
             const systemPrompt = `你是一位專業的線上課程策劃總監。
 請針對使用者提供的主題，設計一套邏輯嚴密、結構清晰的線上課程大綱。
 請務必使用繁體中文（台灣，zh-TW）回答。
@@ -132,23 +166,33 @@
       "points": ["3-1 子單元：說明", "3-2 子單元：說明", "3-3 子單元：說明"]
     }
   ],
-  "summary": "結語與學員上完課後的具體學習成效成效"
+  "summary": "結語與學員上完課後的具體學習成效"
 }`;
 
             try {
-                // 呼叫 Puter AI
-                let response = await puter.ai.chat(
-                    `${systemPrompt}\n\n現在請為以下主題生成課程 JSON：${topic}`
+                // 呼叫 Puter AI，使用 messages 陣列格式（最相容）
+                const rawResponse = await puter.ai.chat(
+                    [
+                        { role: 'system', content: systemPrompt },
+                        { role: 'user', content: `請為以下主題生成課程 JSON：${topic}` }
+                    ],
+                    { model: 'claude-sonnet-4-5' }
                 );
 
-                // 防呆：去除 AI 有時會手癢加上的 ```json 或是 ``` 標籤
-                response = response.replace(/```json/g, '').replace(/```/g, '').trim();
+                // ✅ 正確提取文字
+                let responseText = extractText(rawResponse);
+
+                // 清除可能殘留的 markdown 標記
+                responseText = responseText
+                    .replace(/```json/gi, '')
+                    .replace(/```/g, '')
+                    .trim();
 
                 // 解析 JSON
-                const data = JSON.parse(response);
-                currentCourseData = data; // 存入全局變數
+                const data = JSON.parse(responseText);
+                currentCourseData = data;
 
-                // 渲染網頁預覽介面
+                // 渲染預覽
                 let htmlPreview = `
                     <h1 class="text-3xl font-extrabold text-blue-600 mb-4">${data.title}</h1>
                     <p class="text-slate-600 mb-6 bg-slate-50 p-4 rounded-xl border-l-4 border-blue-500"><strong>課程概述：</strong>${data.overview}</p>
@@ -184,16 +228,16 @@
                 resultContainer.scrollIntoView({ behavior: 'smooth' });
 
             } catch (error) {
-                console.error('解析或生成錯誤:', error);
-                alert('抱歉，AI 回傳格式在解析時發生問題，請再試一次。');
+                console.error('錯誤詳情:', error);
+                showError(`發生錯誤：${error.message || '請確認已登入 Puter 帳號，或重新整理頁面後再試一次。'}`);
             } finally {
                 generateBtn.disabled = false;
                 generateBtn.classList.remove('opacity-50', 'cursor-not-allowed');
                 loadingState.classList.add('hidden');
+                loadingState.style.display = 'none';
             }
         }
 
-        // 點擊下載 PPTX 的核心邏輯
         function downloadPPTX() {
             if (!currentCourseData) {
                 alert('沒有可用的課程資料，請先生成課程！');
@@ -201,64 +245,43 @@
             }
 
             const data = currentCourseData;
-            // 初始化 PptxGenJS 實例
             let pptx = new PptxGenJS();
-            pptx.layout = 'LAYOUT_16x9'; // 設定為 16:9 寬螢幕投影片
+            pptx.layout = 'LAYOUT_16x9';
 
-            // 定義通用色彩設定 (深藍風格)
-            const COLOR_PRIMARY = '1E3A8A';  // 深藍
-            const COLOR_TEXT = '334155';     // 深灰
-            const COLOR_ACCENT = '2563EB';   // 天藍
-            const COLOR_BG = 'F8FAFC';       // 淺灰白
+            const COLOR_PRIMARY = '1E3A8A';
+            const COLOR_TEXT = '334155';
+            const COLOR_ACCENT = '2563EB';
 
-            // -------------------------------------------------------------
-            // 第一頁：簡報封面
-            // -------------------------------------------------------------
+            // 封面
             let slideCover = pptx.addSlide();
-            // 背景深藍色塊
             slideCover.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: '100%', h: '100%', fill: { color: COLOR_PRIMARY } });
-            // 標題
             slideCover.addText(data.title, { 
                 x: 0.8, y: 2.2, w: 11.5, h: 1.5, 
                 fontSize: 36, bold: true, color: 'FFFFFF', fontFace: 'Microsoft JhengHei' 
             });
-            // 副標題/註記
             slideCover.addText('AI 課程規劃專家 線上精選課程', { 
                 x: 0.8, y: 3.8, w: 11.5, h: 0.5, 
                 fontSize: 18, color: '93C5FD', fontFace: 'Microsoft JhengHei' 
             });
 
-            // -------------------------------------------------------------
-            // 第二頁：課程概述與對象
-            // -------------------------------------------------------------
+            // 概述與對象
             let slideOverview = pptx.addSlide();
             slideOverview.addText('💡 課程概述 & 適合對象', { x: 0.6, y: 0.5, w: 11, h: 0.6, fontSize: 24, bold: true, color: COLOR_PRIMARY, fontFace: 'Microsoft JhengHei' });
-            
-            // 概述內容框
             slideOverview.addText(`【課程核心價值】\n${data.overview}`, { 
                 x: 0.6, y: 1.5, w: 5.5, h: 4.5, fontSize: 15, color: COLOR_TEXT, fontFace: 'Microsoft JhengHei', fill: { color: 'F1F5F9' }, padding: 15 
             });
-            // 適合對象框
             let audienceText = '【誰適合來上這門課？】\n\n' + data.audience.map(a => `• ${a}`).join('\n');
             slideOverview.addText(audienceText, { 
                 x: 6.6, y: 1.5, w: 5.8, h: 4.5, fontSize: 15, color: COLOR_TEXT, fontFace: 'Microsoft JhengHei', fill: { color: 'EFF6FF' }, padding: 15 
             });
 
-            // -------------------------------------------------------------
-            // 後續頁面：每一章節做成一頁投影片
-            // -------------------------------------------------------------
+            // 各章節
             data.chapters.forEach((ch, idx) => {
                 let slideCh = pptx.addSlide();
-                
-                // 章節大標題
                 slideCh.addText(`第 ${idx + 1} 單元：${ch.chapterTitle}`, { 
                     x: 0.6, y: 0.5, w: 11, h: 0.6, fontSize: 24, bold: true, color: COLOR_PRIMARY, fontFace: 'Microsoft JhengHei' 
                 });
-                
-                // 頂部點綴飾條
                 slideCh.addShape(pptx.ShapeType.rect, { x: 0.6, y: 1.2, w: 2.0, h: 0.08, fill: { color: COLOR_ACCENT } });
-
-                // 單元子要點排版 (將子單元陣列換行結合)
                 let pointsText = ch.points.map(p => `✔  ${p}\n`).join('\n');
                 slideCh.addText(pointsText, { 
                     x: 0.6, y: 1.8, w: 11.5, h: 4.5, 
@@ -267,24 +290,19 @@
                 });
             });
 
-            // -------------------------------------------------------------
-            // 最後一頁：結語與成效
-            // -------------------------------------------------------------
+            // 結語
             let slideEnd = pptx.addSlide();
             slideEnd.addText('🏁 預期學習成效', { x: 0.6, y: 0.5, w: 11, h: 0.6, fontSize: 24, bold: true, color: COLOR_PRIMARY, fontFace: 'Microsoft JhengHei' });
-            
             slideEnd.addText(data.summary, { 
                 x: 0.6, y: 1.8, w: 11.5, h: 3.5, 
                 fontSize: 18, color: COLOR_TEXT, fontFace: 'Microsoft JhengHei',
                 lineSpacing: 28, fill: { color: 'F0FDF4' }, padding: 20
             });
 
-            // 觸發瀏覽器下載檔案
             const fileName = `${data.title.replace(/[\/\\:\*\?"<>\|]/g, '_')}_課程簡報.pptx`;
             pptx.writeFile({ fileName: fileName });
         }
 
-        // 複製純文字功能
         function copyToClipboard() {
             const courseText = document.getElementById('courseOutput').innerText;
             navigator.clipboard.writeText(courseText).then(() => {
