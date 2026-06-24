@@ -6,7 +6,7 @@
     <title>AI 線上課程與簡報自動產生器</title>
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
     <script src="https://js.puter.com/v2/"></script>
-    <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgenjs.bundle.js"></script>
+    <script src="https://cdn.jsdelivr.net/gh/gitbrent/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
     <style>
         .loader {
             border-top-color: #3b82f6;
@@ -244,6 +244,13 @@
                 return;
             }
 
+            if (typeof PptxGenJS === 'undefined') {
+                showError('PPTX 產生器函式庫尚未載入成功，請檢查網路連線或重新整理頁面後再試一次。');
+                return;
+            }
+
+            try {
+
             const data = currentCourseData;
             let pptx = new PptxGenJS();
             pptx.layout = 'LAYOUT_16x9';
@@ -301,6 +308,11 @@
 
             const fileName = `${data.title.replace(/[\/\\:\*\?"<>\|]/g, '_')}_課程簡報.pptx`;
             pptx.writeFile({ fileName: fileName });
+
+            } catch (error) {
+                console.error('PPTX 產生錯誤:', error);
+                showError(`PPTX 產生失敗：${error.message || '未知錯誤，請查看瀏覽器 Console。'}`);
+            }
         }
 
         function copyToClipboard() {
